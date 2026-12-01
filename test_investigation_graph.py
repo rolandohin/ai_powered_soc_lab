@@ -63,3 +63,41 @@ def test_log_tells_the_story_in_order():
     final, _ = investigate()
     steps = [line.split(":")[0] for line in final["log"]]
     assert steps == ["triage", "analyze", "collect", "collect", "analyze", "verdict"]
+
+
+# --- L2: checkpointer --------------------------------------------------------
+
+from langgraph.checkpoint.memory import InMemorySaver
+
+
+def run_with_checkpointer(thread_id="case-001"):
+    graph = build_graph(OfflineExecutor(), checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": thread_id}}
+    graph.invoke({"alert": ALERT}, config)
+    return graph, config
+
+
+def test_final_state_is_saved_under_its_thread_id():
+    graph, config = run_with_checkpointer()
+    snapshot = graph.get_state(config)
+    assert snapshot.next == ()
+    assert snapshot.values["verdict"]["verdict"] == "inconclusive"
+
+
+def test_threads_are_isolated():
+    graph, _ = run_with_checkpointer("case-001")
+    assert graph.get_state({"configurable": {"thread_id": "case-002"}}).values == {}
+
+
+def test_one_checkpoint_per_step_in_execution_order():
+    graph, config = run_with_checkpointer()
+    history = list(reversed(list(graph.get_state_history(config))))
+    next_nodes = [snapshot.next for snapshot in history]
+    assert next_nodes == [("__start__",), ("triage",), ("analyze",), ("collect",), ("analyze",), ("verdict",), ()]
+
+
+def test_checkpoint_keeps_the_state_of_that_moment():
+    graph, config = run_with_checkpointer()
+    before_collect = next(s for s in graph.get_state_history(config) if s.next == ("collect",))
+    assert before_collect.values["pending_actions"] == ["get_parent_process", "get_script_blocks"]
+    assert "verdict" not in before_collect.values

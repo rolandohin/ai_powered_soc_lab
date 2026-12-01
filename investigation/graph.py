@@ -5,6 +5,7 @@ LangGraph concepts used here:
 - Nodes: plain Python functions (state -> partial update).
 - Edges: fixed transitions; conditional edges: a router function picks the next node.
 - Loop: collect -> analyze repeats until no useful action remains or the budget ends.
+- Checkpointer (L2): the state is saved after every step, per thread_id (one case).
 """
 
 from langgraph.graph import END, START, StateGraph
@@ -101,7 +102,8 @@ def verdict_node(state: InvestigationState) -> dict:
     }
 
 
-def build_graph(executor: ActionExecutor):
+def build_graph(executor: ActionExecutor, checkpointer=None):
+    """Compile the graph. With a checkpointer, every step is saved under a thread_id."""
     graph = StateGraph(InvestigationState)
     graph.add_node("triage", triage_node)
     graph.add_node("analyze", analyze_node)
@@ -113,4 +115,4 @@ def build_graph(executor: ActionExecutor):
     graph.add_conditional_edges("analyze", route_after_analyze, {"collect": "collect", "verdict": "verdict"})
     graph.add_edge("collect", "analyze")
     graph.add_edge("verdict", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
