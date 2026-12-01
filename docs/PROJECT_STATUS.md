@@ -29,11 +29,10 @@ Last reviewed: 2026-11-22. Source of truth: GitHub `main` and its latest GitHub 
 
 ## Next
 
-## Next
-
-1. Step 11: expose the triage engine through `POST /triage`, reusing `AlertEnvelope` as the request contract.
-2. Step 12: Splunk-backed endpoint reusing `splunk_triage`, read-only and bounded.
-3. Remove the private Splunk IP used as `--host` default in the scripts; read it from configuration instead.
+1. LangGraph investigation loop (L1): bounded triage -> analyze -> collect -> verdict graph reusing the triage engine.
+2. LangGraph checkpoints and human approval (L2), then TOON context builder (L3), Qwen via Ollama (L4), ChromaDB knowledge base (L5) and evaluation (L6).
+3. Step 12: Splunk-backed endpoint reusing `splunk_triage`, read-only and bounded.
+4. Remove the private Splunk IP used as `--host` default in the scripts; read it from configuration instead.
 
 ## Detection hardening — EncodedCommand evasion (2026-11-22)
 
@@ -56,3 +55,14 @@ Merged into `main` via pull request. GitHub Actions (windows-latest, Python 3.14
 | `api/main.py` with `GET /health` liveness probe | Done, tested offline with `TestClient` |
 | Server started on `127.0.0.1:8001`; `/health` and `/docs` checked in a browser | Lab-validated |
 | API coverage tracked in CI (`--cov=api`) | In place |
+
+
+## Step 11 — Triage endpoint (2026-12-01)
+
+| Item | Status |
+|---|---|
+| `POST /triage` reusing `AlertEnvelope` and `build_triage_result` | Done |
+| Request limits: 50 evidence items per alert; invalid envelopes rejected with 422 | Done, tested |
+| API result identical to the CLI engine on `fixtures/alert.json` | Tested offline |
+| `POST /triage` called with `Invoke-RestMethod` on `127.0.0.1:8001` | Lab-validated |
+| Authentication, body size limit, Splunk endpoint | Not started |
