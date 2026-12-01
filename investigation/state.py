@@ -18,5 +18,6 @@ class InvestigationState(TypedDict, total=False):
 
     # ...fields with a reducer are appended to instead of overwritten.
     attempted_actions: Annotated[list[str], operator.add]
+    denied_actions: Annotated[list[str], operator.add]     # refused by the analyst (L2.2)
     query_results: Annotated[list[dict], operator.add]
     log: Annotated[list[str], operator.add]

@@ -101,3 +101,60 @@ def test_checkpoint_keeps_the_state_of_that_moment():
     before_collect = next(s for s in graph.get_state_history(config) if s.next == ("collect",))
     assert before_collect.values["pending_actions"] == ["get_parent_process", "get_script_blocks"]
     assert "verdict" not in before_collect.values
+
+
+# --- L2.2: human approval with interrupt -------------------------------------
+
+from langgraph.types import Command
+
+
+def alert_needing_memory():
+    alert = copy.deepcopy(ALERT)
+    alert["missing_evidence"] = ["process_memory"]
+    return alert
+
+
+def start_case(executor, thread_id="case-mem"):
+    graph = build_graph(executor, checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": thread_id}}
+    first = graph.invoke({"alert": alert_needing_memory()}, config)
+    return graph, config, first
+
+
+def test_sensitive_action_pauses_the_graph_before_running():
+    executor = OfflineExecutor()
+    graph, config, first = start_case(executor)
+    assert executor.calls == []                       # nothing ran yet
+    assert first["__interrupt__"][0].value["actions"] == ["acquire_process_memory"]
+    assert graph.get_state(config).next == ("approval",)
+
+
+def test_approved_action_runs_after_resume():
+    executor = OfflineExecutor()
+    graph, config, _ = start_case(executor)
+    final = graph.invoke(Command(resume={"approved": ["acquire_process_memory"]}), config)
+    assert executor.calls == ["acquire_process_memory"]
+    assert final["denied_actions"] == []
+
+
+def test_denied_action_never_runs_and_is_reported():
+    executor = OfflineExecutor()
+    graph, config, _ = start_case(executor)
+    final = graph.invoke(Command(resume={"approved": []}), config)
+    assert executor.calls == []
+    assert final["verdict"]["denied_actions"] == ["acquire_process_memory"]
+    assert final["verdict"]["data_gaps"] == ["process_memory"]
+
+
+def test_analyst_cannot_approve_an_action_that_was_not_asked():
+    executor = OfflineExecutor()
+    graph, config, _ = start_case(executor)
+    graph.invoke(Command(resume={"approved": ["delete_everything"]}), config)
+    assert executor.calls == []
+
+
+def test_read_only_actions_do_not_ask_for_approval():
+    graph = build_graph(OfflineExecutor(), checkpointer=InMemorySaver())
+    final = graph.invoke({"alert": ALERT}, {"configurable": {"thread_id": "ro"}})
+    assert "__interrupt__" not in final
+    assert final["verdict"]["verdict"] == "inconclusive"

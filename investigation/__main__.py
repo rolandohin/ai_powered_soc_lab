@@ -1,10 +1,11 @@
-"""Offline demo: python -m investigation [--mermaid | --history]"""
+"""Offline demo: python -m investigation [--mermaid | --history | --approval]"""
 
 import argparse
 import json
 from pathlib import Path
 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
 from investigation.actions import OfflineExecutor
 from investigation.graph import build_graph
@@ -17,6 +18,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the investigation graph on the offline fixture")
     parser.add_argument("--mermaid", action="store_true", help="print the graph as a Mermaid diagram")
     parser.add_argument("--history", action="store_true", help="print the checkpoint saved after each step")
+    parser.add_argument("--approval", action="store_true",
+                        help="add a 'process_memory' gap so a sensitive action needs your approval")
     args = parser.parse_args()
 
     graph = build_graph(OfflineExecutor(), checkpointer=InMemorySaver())
@@ -25,8 +28,20 @@ def main() -> None:
         return
 
     alert = AlertEnvelope.model_validate_json(FIXTURE.read_text(encoding="utf-8-sig")).model_dump(mode="json")
+    if args.approval:
+        alert["missing_evidence"].append("process_memory")
     config = {"configurable": {"thread_id": alert["alert"]["alert_id"]}}
     final = graph.invoke({"alert": alert}, config)
+
+    while "__interrupt__" in final:
+        request = final["__interrupt__"][0].value
+        print(f"\n[PAUSED] {request['question']} alert={request['alert_id']}")
+        approved = [
+            action for action in request["actions"]
+            if input(f"  approve {action}? [y/N] ").strip().lower() == "y"
+        ]
+        final = graph.invoke(Command(resume={"approved": approved}), config)
+        print()
 
     if args.history:
         # get_state_history returns the newest checkpoint first; reverse for reading order.
