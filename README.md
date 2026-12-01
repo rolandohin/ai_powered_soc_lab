@@ -43,13 +43,15 @@ Use test fixtures for CI; do not require live credentials or a Splunk server for
 
 ## Run the API
 
-The API exposes the SOC Lab engine over HTTP. It currently provides a liveness probe only.
+The API exposes the SOC Lab engine over HTTP: a liveness probe and the triage engine.
 
 ```powershell
 python -m uvicorn api.main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
 - `GET /health` returns `{"status": "ok", "service": "ai-powered-soc-lab", "version": "0.1.0"}`.
+- `POST /triage` accepts an `AlertEnvelope` (same contract as the CLI) and returns signals, decode status and decoded command. Invalid alerts are rejected with `422` before reaching the engine; at most 50 evidence items per alert.
+- Example (PowerShell): `Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8001/triage -ContentType "application/json" -Body (Get-Content .\fixtures\alert.json -Raw)`
 - Interactive documentation: `http://127.0.0.1:8001/docs`.
 - The server binds to `127.0.0.1` only. Do not expose it on the lab network before authentication is in place (roadmap step 15).
 - `/health` is a liveness probe: it deliberately checks no dependency (Splunk, database).
