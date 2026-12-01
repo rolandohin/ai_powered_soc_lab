@@ -39,4 +39,5 @@ jobs:
           --cov=soc_correlation
           --cov=sanitize_fixture
           --cov=api
+          --cov=investigation
           --cov-report=term-missing
