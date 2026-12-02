@@ -29,8 +29,8 @@ Last reviewed: 2026-11-22. Source of truth: GitHub `main` and its latest GitHub 
 
 ## Next
 
-1. TOON context builder (L3): serialize evidence as JSON and TOON, measure tokens on the same facts.
-2. Qwen via Ollama (L4), ChromaDB knowledge base (L5) and evaluation (L6).
+1. Qwen via Ollama (L4): SSH tunnel to the model server, `hypothesize` node with validated JSON output, allow-listed actions and a deterministic fallback.
+2. ChromaDB knowledge base (L5) and evaluation (L6), including model accuracy on JSON vs TOON.
 3. Step 12: Splunk-backed endpoint reusing `splunk_triage`, read-only and bounded.
 4. Remove the private Splunk IP used as `--host` default in the scripts; read it from configuration instead.
 
@@ -80,3 +80,16 @@ Merged into `main` via pull request. GitHub Actions (windows-latest, Python 3.14
 | Language model | Not used yet (planned L4) |
 
 Design rationale: `docs/adr/0002-langgraph-investigation-loop.md`.
+
+## TOON context builder — L3 (2026-12-02)
+
+| Item | Status |
+|---|---|
+| Context Builder: same facts as pretty JSON, compact JSON and TOON | Done, tested |
+| Lossless TOON round trip, including attacker-controlled strings | Tested |
+| Raw command line kept when decoding failed or nothing was encoded; explicit truncation marker | Done, tested |
+| Token counts with the official Qwen3-8B tokenizer | Measured on the developer machine |
+| TOON vs compact JSON: +1 % tokens with 1 evidence row, −26 % with 50 rows | Measured; below the 30 % target |
+| Model accuracy on JSON vs TOON | Not measured yet (L6) |
+
+Design rationale: `docs/adr/0003-toon-context-format.md`.
