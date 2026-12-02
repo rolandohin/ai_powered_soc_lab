@@ -29,8 +29,8 @@ Last reviewed: 2026-11-22. Source of truth: GitHub `main` and its latest GitHub 
 
 ## Next
 
-1. LangGraph investigation loop (L1): bounded triage -> analyze -> collect -> verdict graph reusing the triage engine.
-2. LangGraph checkpoints and human approval (L2), then TOON context builder (L3), Qwen via Ollama (L4), ChromaDB knowledge base (L5) and evaluation (L6).
+1. TOON context builder (L3): serialize evidence as JSON and TOON, measure tokens on the same facts.
+2. Qwen via Ollama (L4), ChromaDB knowledge base (L5) and evaluation (L6).
 3. Step 12: Splunk-backed endpoint reusing `splunk_triage`, read-only and bounded.
 4. Remove the private Splunk IP used as `--host` default in the scripts; read it from configuration instead.
 
@@ -66,3 +66,17 @@ Merged into `main` via pull request. GitHub Actions (windows-latest, Python 3.14
 | API result identical to the CLI engine on `fixtures/alert.json` | Tested offline |
 | `POST /triage` called with `Invoke-RestMethod` on `127.0.0.1:8001` | Lab-validated |
 | Authentication, body size limit, Splunk endpoint | Not started |
+
+## LangGraph investigation loop — L1 and L2 (2026-12-02)
+
+| Item | Status |
+|---|---|
+| Bounded graph `triage → analyze → collect → verdict`, two stop criteria, unexecuted actions recorded | Done, tested offline |
+| Reducers for history fields (`attempted_actions`, `query_results`, `log`) | Done; removing the `log` reducer was shown to break the audit trail |
+| Checkpointer, one `thread_id` per alert, step-by-step history | Done, tested |
+| Human approval with `interrupt()`: default deny, only requested actions can be approved | Done, tested |
+| Pause and resume across separate processes with `SqliteSaver` | Lab-validated (three-command demo) and tested |
+| Real evidence collection (read-only Splunk executor) | Not started; `OfflineExecutor` only |
+| Language model | Not used yet (planned L4) |
+
+Design rationale: `docs/adr/0002-langgraph-investigation-loop.md`.
