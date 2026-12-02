@@ -26,6 +26,7 @@ from langgraph.types import Command
 from investigation.actions import OfflineExecutor
 from investigation.context import build_context, compare_formats, is_lossless, to_toon
 from investigation.graph import build_graph
+from investigation.tokens import DEFAULT_TOKENIZER, load_token_counter
 from soc_models import AlertEnvelope
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "alert.json"
@@ -47,19 +48,31 @@ def print_status(graph, config: dict) -> None:
         print(f"  {line}")
 
 
-def print_context(final: dict, rows: int) -> None:
+def print_size_table(sizes: dict, unit: str) -> None:
+    base = sizes["pretty_json"]
+    print(f"\n{'format':<13}{unit:>11}{'vs pretty JSON':>16}")
+    for name, size in sizes.items():
+        print(f"{name:<13}{size:>11}{size / base - 1:>+15.0%}")
+
+
+def print_context(final: dict, rows: int, tokenizer_path: Path | None) -> None:
     context = build_context(final)
     if rows > 1:
         template = context["evidence"][0]
         context["evidence"] = [{**template, "id": f"ev-{i:03d}"} for i in range(1, rows + 1)]
     print(to_toon(context))
     print(f"\nlossless TOON round trip: {is_lossless(context)}")
-    sizes = compare_formats(context)
-    base = sizes["pretty_json"]
-    print(f"\n{'format':<13}{'characters':>11}{'vs pretty JSON':>16}")
-    for name, size in sizes.items():
-        print(f"{name:<13}{size:>11}{size / base - 1:>+15.0%}")
-    print("\nCharacters, not tokens: token counts need the model's tokenizer (L3.2).")
+    print_size_table(compare_formats(context), "characters")
+    if tokenizer_path is None:
+        print("\nCharacters, not tokens: add --tokens to count with the model's tokenizer.")
+        return
+    try:
+        count_tokens = load_token_counter(tokenizer_path)
+    except FileNotFoundError as error:
+        print(f"\n{error}")
+        return
+    print_size_table(compare_formats(context, count=count_tokens), "tokens")
+    print(f"\nTokens counted with {tokenizer_path}.")
 
 
 def ask_analyst(graph, config: dict, final: dict) -> dict:
@@ -86,6 +99,8 @@ def main() -> None:
                         help="print the context in TOON and compare JSON/TOON sizes")
     parser.add_argument("--rows", type=int, default=1,
                         help="with --context: repeat the evidence to N rows to see how sizes scale")
+    parser.add_argument("--tokens", nargs="?", const=DEFAULT_TOKENIZER, type=Path, metavar="TOKENIZER_JSON",
+                        help=f"with --context: count real tokens (default file: {DEFAULT_TOKENIZER})")
     parser.add_argument("--db", type=Path, help="SQLite file for checkpoints (default: in memory)")
     parser.add_argument("--detach", action="store_true", help="stop at the first pause instead of asking")
     parser.add_argument("--status", metavar="THREAD_ID", help="show a saved investigation")
@@ -134,7 +149,7 @@ def main() -> None:
             return
 
         if args.context:
-            print_context(final, args.rows)
+            print_context(final, args.rows, args.tokens)
             return
 
         if args.history:
