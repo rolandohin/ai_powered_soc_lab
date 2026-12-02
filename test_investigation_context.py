@@ -49,11 +49,36 @@ def test_evidence_rows_are_flat_and_uniform(context):
     assert row["decoded_command"] == "Write-Output 'SOC-LAB'"
 
 
-def test_raw_base64_command_line_is_left_out(context):
+def test_raw_base64_is_left_out_when_decoded(context):
     # The decoded command carries the meaning; the Base64 blob only costs tokens.
-    # The raw line stays retrievable from the evidence id.
-    assert "command_line" not in context["evidence"][0]
+    assert context["evidence"][0]["command_line"] is None
     assert "VwByAGkAdABl" not in to_toon(context)
+
+
+def context_for(command_line):
+    alert = copy.deepcopy(ALERT)
+    alert["evidence"][0]["command_line"] = command_line
+    return build_context(build_graph(OfflineExecutor()).invoke({"alert": alert}))
+
+
+def test_raw_line_is_kept_when_decoding_failed():
+    row = context_for("powershell.exe -enc not-base64!!")["evidence"][0]
+    assert row["decode_status"] == "failed"
+    assert row["decoded_command"] is None
+    assert row["command_line"] == "powershell.exe -enc not-base64!!"
+
+
+def test_raw_line_is_kept_when_nothing_was_encoded():
+    row = context_for("powershell.exe Get-Date")["evidence"][0]
+    assert row["decode_status"] == "not_present"
+    assert row["command_line"] == "powershell.exe Get-Date"
+
+
+def test_long_raw_line_is_cut_but_never_silently():
+    row = context_for("powershell.exe -enc " + "A" * 5000 + "!")["evidence"][0]
+    assert len(row["command_line"]) < 1200
+    assert "[truncated" in row["command_line"]
+    assert row["id"] in row["command_line"]
 
 
 # --- TOON keeps every fact -----------------------------------------------------

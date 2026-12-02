@@ -16,13 +16,33 @@ import toon_format
 # Same keys, same order, for every evidence row: required for a TOON table.
 EVIDENCE_FIELDS = (
     "id", "type", "timestamp", "image", "parent_image",
-    "signals", "decode_status", "decoded_command",
+    "signals", "decode_status", "decoded_command", "command_line",
 )
+
+# A raw command line can be huge. Cut it, but never silently.
+MAX_RAW_COMMAND_CHARS = 1000
+
+
+def _raw_command_line(evidence: dict) -> str | None:
+    """Keep the raw line only when it carries information the decoded field lacks.
+
+    decoded     -> None: the decoded command says it; the Base64 blob only costs tokens.
+    failed      -> raw line: without it the model would know nothing about the payload.
+    not_present -> raw line: there is nothing decoded, the raw line is the evidence.
+    """
+    if evidence.get("decode_status") == "decoded":
+        return None
+    raw = evidence.get("command_line")
+    if raw is None or len(raw) <= MAX_RAW_COMMAND_CHARS:
+        return raw
+    cut = len(raw) - MAX_RAW_COMMAND_CHARS
+    return f"{raw[:MAX_RAW_COMMAND_CHARS]}...[truncated {cut} chars; full line in evidence {evidence['id']}]"
 
 
 def _evidence_row(evidence: dict) -> dict:
     row = {field: evidence.get(field) for field in EVIDENCE_FIELDS}
     row["signals"] = ";".join(evidence.get("signals", []))   # a table cell holds one value
+    row["command_line"] = _raw_command_line(evidence)
     return row
 
 
