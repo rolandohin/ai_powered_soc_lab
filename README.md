@@ -112,20 +112,18 @@ Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed
 | `test_*.py` | Reproducible offline regression tests, including the evasion corpus in `test_detection_rules.py` |
 | `docs/PROJECT_STATUS.md` | Verified status and current limitations |
 | `docs/LAB_FIELD_REPORT_2026-11-10.md` | Field report, troubleshooting and reproducibility |
-| `api/main.py` | FastAPI application: `GET /health` and `POST /triage` |
-| `api/schemas.py` | API request and response contracts |
+| `api/main.py` | FastAPI application and `GET /health` |
 | `investigation/` | LangGraph investigation loop: state, allow-listed actions, approval, checkpoints |
 | `sanitize_fixture.py` | Replace lab identifiers in XML fixtures before committing them |
 | `fixtures/` | Sanitized event samples for offline tests |
 
 ## Roadmap
 
+- LangGraph investigation loop with checkpoints, human approval and SQLite persistence (L1–L2): done, offline executor.
 - Original Python SOC models, detection and initial CI: completed.
 - Lab telemetry/Splunk normalization, REST export, Python triage/correlation: validated in the private lab, with explicit caveats on missing evidence.
 - Detection hardening (EncodedCommand evasion, renamed PowerShell): validated in the lab and in CI.
 - FastAPI foundation with `GET /health` (step 10): done.
-- `POST /triage` (step 11): done.
-- LangGraph investigation loop with checkpoints, human approval and SQLite persistence (L1–L2): done, offline executor.
-- Next: TOON context builder (L3), Qwen via Ollama (L4), ChromaDB knowledge base (L5), evaluation (L6); then Splunk endpoint, persistence, alert lifecycle and API security.
+- Next: `POST /triage` (step 11), Splunk endpoint, persistence, alert lifecycle and API security; later AI-assisted investigation and React frontend.
 
 [Actions](https://github.com/rolandohin/ai_powered_soc_lab/actions)
