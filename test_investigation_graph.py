@@ -2,6 +2,8 @@ import copy
 import json
 from pathlib import Path
 
+import pytest
+
 from investigation.actions import OfflineExecutor, QueryResult
 from investigation.graph import build_graph
 from soc_models import AlertEnvelope
@@ -158,3 +160,41 @@ def test_read_only_actions_do_not_ask_for_approval():
     final = graph.invoke({"alert": ALERT}, {"configurable": {"thread_id": "ro"}})
     assert "__interrupt__" not in final
     assert final["verdict"]["verdict"] == "inconclusive"
+
+
+# --- L2.3: persistent checkpoints (SQLite) ------------------------------------
+
+import sqlite3
+
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+
+def test_paused_investigation_survives_a_restart(tmp_path):
+    db = tmp_path / "cases.sqlite"
+    config = {"configurable": {"thread_id": "case-restart"}}
+
+    # Process 1: the investigation pauses for approval, then the process "dies".
+    first_connection = sqlite3.connect(db, check_same_thread=False)
+    graph_1 = build_graph(OfflineExecutor(), checkpointer=SqliteSaver(first_connection))
+    graph_1.invoke({"alert": alert_needing_memory()}, config)
+    first_connection.close()
+
+    # Process 2: a brand-new graph and connection read the same file and resume.
+    executor = OfflineExecutor()
+    second_connection = sqlite3.connect(db, check_same_thread=False)
+    graph_2 = build_graph(executor, checkpointer=SqliteSaver(second_connection))
+    assert graph_2.get_state(config).next == ("approval",)
+
+    final = graph_2.invoke(Command(resume={"approved": ["acquire_process_memory"]}), config)
+    second_connection.close()
+
+    assert executor.calls == ["acquire_process_memory"]
+    assert final["verdict"]["verdict"] == "inconclusive"
+    assert [line.split(":")[0] for line in final["log"]][:3] == ["triage", "analyze", "approval"]
+
+
+def test_resume_without_checkpointer_is_impossible():
+    graph = build_graph(OfflineExecutor())
+    graph.invoke({"alert": alert_needing_memory()})
+    with pytest.raises(RuntimeError):
+        graph.invoke(Command(resume={"approved": []}))

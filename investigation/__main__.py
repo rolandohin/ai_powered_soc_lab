@@ -1,10 +1,25 @@
-"""Offline demo: python -m investigation [--mermaid | --history | --approval]"""
+"""Offline demo of the investigation graph.
+
+    python -m investigation                       run on the fixture alert
+    python -m investigation --mermaid             print the graph as Mermaid
+    python -m investigation --history             print one line per checkpoint
+    python -m investigation --approval            ask you to approve a sensitive action
+
+Persistence (L2.3): with --db the checkpoints go to a SQLite file, so a paused
+investigation survives the end of the process and can be resumed later:
+
+    python -m investigation --approval --db cases.sqlite --detach
+    python -m investigation --db cases.sqlite --status lab-001
+    python -m investigation --db cases.sqlite --resume lab-001 --approve acquire_process_memory
+"""
 
 import argparse
 import json
+import sqlite3
 from pathlib import Path
 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from investigation.actions import OfflineExecutor
@@ -14,25 +29,24 @@ from soc_models import AlertEnvelope
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "alert.json"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the investigation graph on the offline fixture")
-    parser.add_argument("--mermaid", action="store_true", help="print the graph as a Mermaid diagram")
-    parser.add_argument("--history", action="store_true", help="print the checkpoint saved after each step")
-    parser.add_argument("--approval", action="store_true",
-                        help="add a 'process_memory' gap so a sensitive action needs your approval")
-    args = parser.parse_args()
+def print_result(final: dict) -> None:
+    for line in final["log"]:
+        print(line)
+    print(json.dumps(final["verdict"], indent=2))
 
-    graph = build_graph(OfflineExecutor(), checkpointer=InMemorySaver())
-    if args.mermaid:
-        print(graph.get_graph().draw_mermaid())
+
+def print_status(graph, config: dict) -> None:
+    snapshot = graph.get_state(config)
+    if not snapshot.values:
+        print(f"No investigation saved under thread_id={config['configurable']['thread_id']}")
         return
+    print(f"thread_id={config['configurable']['thread_id']} next={snapshot.next or '(finished)'}")
+    for line in snapshot.values.get("log", []):
+        print(f"  {line}")
 
-    alert = AlertEnvelope.model_validate_json(FIXTURE.read_text(encoding="utf-8-sig")).model_dump(mode="json")
-    if args.approval:
-        alert["missing_evidence"].append("process_memory")
-    config = {"configurable": {"thread_id": alert["alert"]["alert_id"]}}
-    final = graph.invoke({"alert": alert}, config)
 
+def ask_analyst(graph, config: dict, final: dict) -> dict:
+    """Answer interrupts at the keyboard until the investigation finishes."""
     while "__interrupt__" in final:
         request = final["__interrupt__"][0].value
         print(f"\n[PAUSED] {request['question']} alert={request['alert_id']}")
@@ -42,18 +56,73 @@ def main() -> None:
         ]
         final = graph.invoke(Command(resume={"approved": approved}), config)
         print()
+    return final
 
-    if args.history:
-        # get_state_history returns the newest checkpoint first; reverse for reading order.
-        for snapshot in reversed(list(graph.get_state_history(config))):
-            step = snapshot.metadata.get("step")
-            next_nodes = ", ".join(snapshot.next) or "(end)"
-            print(f"step {step:>2} | next: {next_nodes:<10} | log lines: {len(snapshot.values.get('log', []))}")
-        return
 
-    for line in final["log"]:
-        print(line)
-    print(json.dumps(final["verdict"], indent=2))
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the investigation graph on the offline fixture")
+    parser.add_argument("--mermaid", action="store_true", help="print the graph as a Mermaid diagram")
+    parser.add_argument("--history", action="store_true", help="print the checkpoint saved after each step")
+    parser.add_argument("--approval", action="store_true",
+                        help="add a 'process_memory' gap so a sensitive action needs your approval")
+    parser.add_argument("--db", type=Path, help="SQLite file for checkpoints (default: in memory)")
+    parser.add_argument("--detach", action="store_true", help="stop at the first pause instead of asking")
+    parser.add_argument("--status", metavar="THREAD_ID", help="show a saved investigation")
+    parser.add_argument("--resume", metavar="THREAD_ID", help="resume a paused investigation")
+    parser.add_argument("--approve", action="append", default=[], metavar="ACTION",
+                        help="with --resume: action to approve (repeatable); anything else is denied")
+    args = parser.parse_args()
+
+    connection = sqlite3.connect(args.db, check_same_thread=False) if args.db else None
+    checkpointer = SqliteSaver(connection) if connection else InMemorySaver()
+    graph = build_graph(OfflineExecutor(), checkpointer=checkpointer)
+
+    try:
+        if args.mermaid:
+            print(graph.get_graph().draw_mermaid())
+            return
+
+        if args.status or args.resume:
+            config = {"configurable": {"thread_id": args.status or args.resume}}
+            if args.status:
+                print_status(graph, config)
+                return
+            if graph.get_state(config).next != ("approval",):
+                print("This investigation is not waiting for an approval.")
+                print_status(graph, config)
+                return
+            final = graph.invoke(Command(resume={"approved": args.approve}), config)
+            print_result(ask_analyst(graph, config, final))
+            return
+
+        alert = AlertEnvelope.model_validate_json(FIXTURE.read_text(encoding="utf-8-sig")).model_dump(mode="json")
+        if args.approval:
+            alert["missing_evidence"].append("process_memory")
+        config = {"configurable": {"thread_id": alert["alert"]["alert_id"]}}
+        if args.db and graph.get_state(config).values:
+            print(f"{args.db} already holds an investigation for {alert['alert']['alert_id']}; "
+                  "use --status/--resume or another --db file.")
+            return
+        final = graph.invoke({"alert": alert}, config)
+
+        if args.detach and "__interrupt__" in final:
+            request = final["__interrupt__"][0].value
+            print(f"[PAUSED] waiting for approval of {request['actions']}; state saved in {args.db or 'memory'}")
+            if not args.db:
+                print("Warning: without --db this pause is lost when the process ends.")
+            return
+
+        if args.history:
+            for snapshot in reversed(list(graph.get_state_history(config))):
+                step = snapshot.metadata.get("step")
+                next_nodes = ", ".join(snapshot.next) or "(end)"
+                print(f"step {step:>2} | next: {next_nodes:<10} | log lines: {len(snapshot.values.get('log', []))}")
+            return
+
+        print_result(ask_analyst(graph, config, final))
+    finally:
+        if connection:
+            connection.close()
 
 
 if __name__ == "__main__":

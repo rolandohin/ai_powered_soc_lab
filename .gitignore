@@ -18,6 +18,7 @@ htmlcov/
 *.pfx
 
 # Raw telemetry, machine-specific exports, and diagnostics
+*.sqlite
 *.evtx
 *.log
 *.jsonl
