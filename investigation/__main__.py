@@ -4,6 +4,7 @@
     python -m investigation --mermaid             print the graph as Mermaid
     python -m investigation --history             print one line per checkpoint
     python -m investigation --approval            ask you to approve a sensitive action
+    python -m investigation --context             show the model context and compare formats (L3)
 
 Persistence (L2.3): with --db the checkpoints go to a SQLite file, so a paused
 investigation survives the end of the process and can be resumed later:
@@ -23,6 +24,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from investigation.actions import OfflineExecutor
+from investigation.context import build_context, compare_formats, is_lossless, to_toon
 from investigation.graph import build_graph
 from soc_models import AlertEnvelope
 
@@ -45,6 +47,21 @@ def print_status(graph, config: dict) -> None:
         print(f"  {line}")
 
 
+def print_context(final: dict, rows: int) -> None:
+    context = build_context(final)
+    if rows > 1:
+        template = context["evidence"][0]
+        context["evidence"] = [{**template, "id": f"ev-{i:03d}"} for i in range(1, rows + 1)]
+    print(to_toon(context))
+    print(f"\nlossless TOON round trip: {is_lossless(context)}")
+    sizes = compare_formats(context)
+    base = sizes["pretty_json"]
+    print(f"\n{'format':<13}{'characters':>11}{'vs pretty JSON':>16}")
+    for name, size in sizes.items():
+        print(f"{name:<13}{size:>11}{size / base - 1:>+15.0%}")
+    print("\nCharacters, not tokens: token counts need the model's tokenizer (L3.2).")
+
+
 def ask_analyst(graph, config: dict, final: dict) -> dict:
     """Answer interrupts at the keyboard until the investigation finishes."""
     while "__interrupt__" in final:
@@ -65,6 +82,10 @@ def main() -> None:
     parser.add_argument("--history", action="store_true", help="print the checkpoint saved after each step")
     parser.add_argument("--approval", action="store_true",
                         help="add a 'process_memory' gap so a sensitive action needs your approval")
+    parser.add_argument("--context", action="store_true",
+                        help="print the context in TOON and compare JSON/TOON sizes")
+    parser.add_argument("--rows", type=int, default=1,
+                        help="with --context: repeat the evidence to N rows to see how sizes scale")
     parser.add_argument("--db", type=Path, help="SQLite file for checkpoints (default: in memory)")
     parser.add_argument("--detach", action="store_true", help="stop at the first pause instead of asking")
     parser.add_argument("--status", metavar="THREAD_ID", help="show a saved investigation")
@@ -110,6 +131,10 @@ def main() -> None:
             print(f"[PAUSED] waiting for approval of {request['actions']}; state saved in {args.db or 'memory'}")
             if not args.db:
                 print("Warning: without --db this pause is lost when the process ends.")
+            return
+
+        if args.context:
+            print_context(final, args.rows)
             return
 
         if args.history:
