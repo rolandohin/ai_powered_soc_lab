@@ -6,6 +6,7 @@
     python -m investigation --approval            ask you to approve a sensitive action
     python -m investigation --context             show the model context and compare formats (L3)
     python -m investigation --ask-model           send the context to the model and validate its answer (L4.2)
+    python -m investigation --with-model          run the whole graph with the model node (L4.3)
 
 Persistence (L2.3): with --db the checkpoints go to a SQLite file, so a paused
 investigation survives the end of the process and can be resumed later:
@@ -37,6 +38,8 @@ FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "alert.json"
 def print_result(final: dict) -> None:
     for line in final["log"]:
         print(line)
+    for rejected in final.get("rejected_model_output", []):
+        print(f"  rejected model output: {rejected}")
     print(json.dumps(final["verdict"], indent=2))
 
 
@@ -119,6 +122,8 @@ def main() -> None:
                         help=f"with --context: count real tokens (default file: {DEFAULT_TOKENIZER})")
     parser.add_argument("--ask-model", action="store_true",
                         help="send the TOON context to the model (needs the SSH tunnel, see README)")
+    parser.add_argument("--with-model", action="store_true",
+                        help="add the model node to the graph (needs the SSH tunnel; falls back if absent)")
     parser.add_argument("--db", type=Path, help="SQLite file for checkpoints (default: in memory)")
     parser.add_argument("--detach", action="store_true", help="stop at the first pause instead of asking")
     parser.add_argument("--status", metavar="THREAD_ID", help="show a saved investigation")
@@ -129,7 +134,8 @@ def main() -> None:
 
     connection = sqlite3.connect(args.db, check_same_thread=False) if args.db else None
     checkpointer = SqliteSaver(connection) if connection else InMemorySaver()
-    graph = build_graph(OfflineExecutor(), checkpointer=checkpointer)
+    model = OllamaClient() if args.with_model else None
+    graph = build_graph(OfflineExecutor(), checkpointer=checkpointer, model=model)
 
     try:
         if args.mermaid:
