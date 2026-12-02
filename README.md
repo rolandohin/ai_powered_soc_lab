@@ -56,6 +56,27 @@ python -m uvicorn api.main:app --host 127.0.0.1 --port 8001 --reload
 - The server binds to `127.0.0.1` only. Do not expose it on the lab network before authentication is in place (roadmap step 15).
 - `/health` is a liveness probe: it deliberately checks no dependency (Splunk, database).
 
+## Investigation loop (LangGraph)
+
+`investigation/` runs a bounded investigation on an alert: triage, then collection of the missing evidence through allow-listed actions, then a deterministic verdict. Sensitive actions pause for analyst approval. Design rationale: [ADR 0002](docs/adr/0002-langgraph-investigation-loop.md).
+
+```powershell
+python -m investigation              # run on fixtures/alert.json
+python -m investigation --history    # one line per saved checkpoint
+python -m investigation --mermaid    # draw the graph from the code
+python -m investigation --approval   # you approve or deny a sensitive action
+```
+
+Pause and resume across processes (checkpoints saved in SQLite):
+
+```powershell
+python -m investigation --approval --db cases.sqlite --detach
+python -m investigation --db cases.sqlite --status lab-001
+python -m investigation --db cases.sqlite --resume lab-001 --approve acquire_process_memory
+```
+
+The collection executor is offline for now: actions return `empty`, so the verdict stays `inconclusive`. An empty result is not proof of absence.
+
 ## Live lab (private network only)
 
 Requires a running Splunk instance and indexed Windows Sysmon/PowerShell events.
@@ -73,7 +94,7 @@ python .\soc_correlation.py --host YOUR_SPLUNK_HOST --insecure-lab
 ```powershell
 python -m pytest -v --cov=triage --cov=detection_rules --cov=soc_models --cov=soc_normalization --cov=splunk_connector --cov=splunk_triage --cov=soc_correlation --cov-report=term-missing
 ```
-python -m pytest -v --cov=triage --cov=detection_rules --cov=soc_models --cov=soc_normalization --cov=splunk_connector --cov=splunk_triage --cov=soc_correlation --cov=sanitize_fixture --cov=api --cov-report=term-missing
+python -m pytest -v --cov=triage --cov=detection_rules --cov=soc_models --cov=soc_normalization --cov=splunk_connector --cov=splunk_triage --cov=soc_correlation --cov=sanitize_fixture --cov=api --cov=investigation --cov-report=term-missing
 
 Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed, 73% total coverage. Lowest coverage is in network-facing code (`splunk_connector`, `splunk_triage`), whose live Splunk paths are validated in the lab rather than in CI. Check [Actions](https://github.com/rolandohin/ai_powered_soc_lab/actions) for the current run.
 
@@ -91,7 +112,9 @@ Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed
 | `test_*.py` | Reproducible offline regression tests, including the evasion corpus in `test_detection_rules.py` |
 | `docs/PROJECT_STATUS.md` | Verified status and current limitations |
 | `docs/LAB_FIELD_REPORT_2026-11-10.md` | Field report, troubleshooting and reproducibility |
-| `api/main.py` | FastAPI application and `GET /health` |
+| `api/main.py` | FastAPI application: `GET /health` and `POST /triage` |
+| `api/schemas.py` | API request and response contracts |
+| `investigation/` | LangGraph investigation loop: state, allow-listed actions, approval, checkpoints |
 | `sanitize_fixture.py` | Replace lab identifiers in XML fixtures before committing them |
 | `fixtures/` | Sanitized event samples for offline tests |
 
@@ -101,6 +124,8 @@ Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed
 - Lab telemetry/Splunk normalization, REST export, Python triage/correlation: validated in the private lab, with explicit caveats on missing evidence.
 - Detection hardening (EncodedCommand evasion, renamed PowerShell): validated in the lab and in CI.
 - FastAPI foundation with `GET /health` (step 10): done.
-- Next: `POST /triage` (step 11), Splunk endpoint, persistence, alert lifecycle and API security; later AI-assisted investigation and React frontend.
+- `POST /triage` (step 11): done.
+- LangGraph investigation loop with checkpoints, human approval and SQLite persistence (L1–L2): done, offline executor.
+- Next: TOON context builder (L3), Qwen via Ollama (L4), ChromaDB knowledge base (L5), evaluation (L6); then Splunk endpoint, persistence, alert lifecycle and API security.
 
 [Actions](https://github.com/rolandohin/ai_powered_soc_lab/actions)
