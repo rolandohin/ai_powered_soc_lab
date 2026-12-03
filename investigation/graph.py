@@ -9,6 +9,8 @@ LangGraph concepts used here:
 - Interrupt (L2.2): the graph pauses before sensitive actions until an analyst answers.
 - Model node (L4.3): a local model proposes hypotheses and an action order. Its output
   is checked against the evidence ids and the action allow-list; the policy decides.
+- Knowledge (L5.2): passages from the local knowledge base are added to the model
+  context with K-ids; citing a passage as evidence is rejected.
 """
 
 from langgraph.graph import END, START, StateGraph
@@ -17,6 +19,9 @@ from langgraph.types import interrupt
 from investigation.actions import ACTION_CATALOG, ActionExecutor
 from investigation.context import build_context, to_toon
 from investigation.llm import ModelClient, ModelError
+
+MAX_KNOWLEDGE_PASSAGES = 3
+MAX_PASSAGES_PER_DOCUMENT = 1   # measured in L5.2: without it, one runbook filled all three slots
 from investigation.state import InvestigationState
 from triage import build_triage_result
 
@@ -39,24 +44,32 @@ def _has_signal(state: InvestigationState) -> bool:
     return any(ev["signals"] for ev in state["triage"]["evidence"])
 
 
-def validate_proposal(proposal, evidence_ids: set[str], open_gaps: list[str]) -> tuple[list[dict], list[str], list[str]]:
+def validate_proposal(
+    proposal, evidence_ids: set[str], open_gaps: list[str], knowledge_ids: set[str] = frozenset()
+) -> tuple[list[dict], list[str], list[str]]:
     """Keep only what the policy allows. Returns (hypotheses, actions, rejected).
 
     Pydantic already checked the SHAPE of the answer. This checks its CONTENT:
     - an evidence id must exist in this case (no invented references);
     - a hypothesis must keep at least one real evidence id;
+    - a knowledge passage is never evidence, and a cited K-id must have been provided;
     - an action must be in the catalog AND close a gap that is still open.
     """
     rejected = []
     hypotheses = []
     for hypothesis in proposal.hypotheses:
-        unknown = [eid for eid in hypothesis.evidence_ids if eid not in evidence_ids]
-        rejected += [f"unknown evidence id: {eid}" for eid in unknown]
+        for eid in hypothesis.evidence_ids:
+            if eid in knowledge_ids:
+                rejected.append(f"knowledge cited as evidence: {eid}")
+            elif eid not in evidence_ids:
+                rejected.append(f"unknown evidence id: {eid}")
+        rejected += [f"unknown knowledge id: {kid}" for kid in hypothesis.knowledge_ids if kid not in knowledge_ids]
         cited = [eid for eid in hypothesis.evidence_ids if eid in evidence_ids]
         if not cited:
             rejected.append(f"hypothesis without valid evidence: {hypothesis.label}")
             continue
-        hypotheses.append({**hypothesis.model_dump(), "evidence_ids": cited})
+        references = [kid for kid in hypothesis.knowledge_ids if kid in knowledge_ids]
+        hypotheses.append({**hypothesis.model_dump(), "evidence_ids": cited, "knowledge_ids": references})
 
     actions = []
     for action in dict.fromkeys(proposal.proposed_actions):   # dedupe, keep order
@@ -69,33 +82,66 @@ def validate_proposal(proposal, evidence_ids: set[str], open_gaps: list[str]) ->
     return hypotheses, actions, rejected
 
 
-def make_hypothesize_node(model: ModelClient | None):
+def knowledge_query(state: InvestigationState) -> str:
+    """Build the search question from facts the engine produced, not from raw log text."""
+    signals = sorted({s for ev in state["triage"]["evidence"] for s in ev["signals"]})
+    statuses = sorted({ev["decode_status"] for ev in state["triage"]["evidence"]})
+    rule = state["alert"]["alert"]["rule_id"]
+    gaps = ", ".join(state["data_gaps"]) or "none"
+    return f"alert {rule}; signals {', '.join(signals)}; decode {', '.join(statuses)}; missing evidence {gaps}"
+
+
+def retrieve_knowledge(knowledge_base, state: InvestigationState) -> tuple[list[dict], str]:
+    """Return (passages with K-ids, log line). A failure only means no knowledge."""
+    if knowledge_base is None:
+        return [], "knowledge: none configured"
+    try:
+        hits = knowledge_base.search(
+            knowledge_query(state), k=MAX_KNOWLEDGE_PASSAGES, max_per_document=MAX_PASSAGES_PER_DOCUMENT
+        )
+    except ModelError as error:
+        return [], f"knowledge: unavailable ({error})"
+    passages = [
+        {"id": f"K{i}", "chunk_id": hit.chunk_id, "title": hit.title, "source": hit.source,
+         "text": hit.text, "distance": hit.distance}
+        for i, hit in enumerate(hits, start=1)
+    ]
+    return passages, f"knowledge: {[p['chunk_id'] for p in passages]}"
+
+
+def make_hypothesize_node(model: ModelClient | None, knowledge_base=None):
     """One model call per investigation: on a CPU server it costs about a minute."""
 
     def hypothesize_node(state: InvestigationState) -> dict:
         if model is None or not _has_signal(state):
             status = "skipped"
             reason = "no model configured" if model is None else "no detection signal"
-            return {"model_status": status, "hypotheses": [], "model_actions": [],
+            return {"model_status": status, "hypotheses": [], "model_actions": [], "knowledge": [],
                     "log": [f"hypothesize: skipped ({reason})"]}
 
+        passages, knowledge_log = retrieve_knowledge(knowledge_base, state)
         allowed = [a for a, spec in ACTION_CATALOG.items() if spec.closes_gap in state["data_gaps"]]
         try:
-            answer = model.propose(to_toon(build_context(state)), allowed)
+            answer = model.propose(to_toon(build_context({**state, "knowledge": passages})), allowed)
         except ModelError as error:
             # Degraded mode: the investigation goes on with the deterministic plan.
-            return {"model_status": "unavailable", "hypotheses": [], "model_actions": [],
-                    "log": [f"hypothesize: model unavailable, deterministic plan ({error})"]}
+            return {"model_status": "unavailable", "hypotheses": [], "model_actions": [], "knowledge": passages,
+                    "log": [knowledge_log, f"hypothesize: model unavailable, deterministic plan ({error})"]}
 
         evidence_ids = {ev["id"] for ev in state["triage"]["evidence"]}
-        hypotheses, actions, rejected = validate_proposal(answer.proposal, evidence_ids, state["data_gaps"])
+        knowledge_ids = {p["id"] for p in passages}
+        hypotheses, actions, rejected = validate_proposal(
+            answer.proposal, evidence_ids, state["data_gaps"], knowledge_ids
+        )
         labels = [h["label"] for h in hypotheses]
         return {
             "model_status": "ok",
             "hypotheses": hypotheses,
             "model_actions": actions,
+            "knowledge": passages,
             "rejected_model_output": rejected,
-            "log": [f"hypothesize: {labels or 'none'} actions={actions or 'none'} "
+            "log": [knowledge_log,
+                    f"hypothesize: {labels or 'none'} actions={actions or 'none'} "
                     f"rejected={len(rejected)} ({answer.output_tokens} tok, {answer.seconds:.0f}s)"],
         }
 
@@ -202,17 +248,20 @@ def verdict_node(state: InvestigationState) -> dict:
             "requires_human_review": verdict != "false_positive",
             "model_status": state.get("model_status", "skipped"),
             "model_hypotheses": state.get("hypotheses", []),   # proposals for the analyst, not findings
+            "knowledge_used": [                                 # documentation shown to the model, with sources
+                {"id": p["id"], "chunk_id": p["chunk_id"], "source": p["source"]} for p in state.get("knowledge", [])
+            ],
         },
         "log": [f"verdict: {verdict}" + (f" (budget exhausted, not run: {unexecuted})" if unexecuted else "")],
     }
 
 
-def build_graph(executor: ActionExecutor, checkpointer=None, model: ModelClient | None = None):
+def build_graph(executor: ActionExecutor, checkpointer=None, model: ModelClient | None = None, knowledge=None):
     """Compile the graph. With a checkpointer, every step is saved under a thread_id.
     Without a model, the hypothesize step is skipped and the plan is fully deterministic."""
     graph = StateGraph(InvestigationState)
     graph.add_node("triage", triage_node)
-    graph.add_node("hypothesize", make_hypothesize_node(model))
+    graph.add_node("hypothesize", make_hypothesize_node(model, knowledge))
     graph.add_node("analyze", analyze_node)
     graph.add_node("approval", approval_node)
     graph.add_node("collect", make_collect_node(executor))

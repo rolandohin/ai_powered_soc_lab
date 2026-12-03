@@ -47,9 +47,13 @@ def _evidence_row(evidence: dict) -> dict:
 
 
 def build_context(state: dict) -> dict:
-    """Select and flatten the facts a model needs; drop everything else."""
+    """Select and flatten the facts a model needs; drop everything else.
+
+    Retrieved knowledge (L5) goes in its own block with K-ids, never mixed with
+    evidence: a documentation passage can explain, it cannot prove.
+    """
     alert = state["alert"]["alert"]
-    return {
+    context = {
         "case": {
             "alert_id": alert["alert_id"],
             "rule_id": alert["rule_id"],
@@ -63,6 +67,12 @@ def build_context(state: dict) -> dict:
             for result in state.get("query_results", [])
         ],
     }
+    if state.get("knowledge"):
+        context["knowledge"] = [
+            {"id": item["id"], "title": item["title"], "source": item["source"], "text": item["text"]}
+            for item in state["knowledge"]
+        ]
+    return context
 
 
 def to_pretty_json(context: dict) -> str:

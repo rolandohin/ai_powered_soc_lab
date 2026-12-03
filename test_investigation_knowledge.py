@@ -169,3 +169,18 @@ def test_wrong_number_of_vectors_is_rejected(monkeypatch):
                         lambda request, timeout: FakeResponse(json.dumps({"embeddings": []}).encode()))
     with pytest.raises(ModelError, match="different number"):
         OllamaEmbedder(OllamaSettings()).embed_documents(["a", "b"])
+
+
+def test_empty_index_returns_no_passage():
+    empty = KnowledgeBase(chromadb.EphemeralClient(), FakeEmbedder(), collection="kb_empty")
+    assert empty.search("powershell") == []
+
+
+def test_per_document_cap_brings_other_documents(kb):
+    query = "runbook get_parent_process get_script_blocks analyst approval memory acquisition escalate"
+    unbounded = kb.search(query, k=3)
+    diverse = kb.search(query, k=3, max_per_document=1)
+    documents = [h.chunk_id.split("#")[0] for h in diverse]
+    assert len(documents) == len(set(documents)) == 3                        # never twice the same document
+    assert len(set(documents)) >= len({h.chunk_id.split("#")[0] for h in unbounded})
+    assert diverse[0].chunk_id == unbounded[0].chunk_id                      # the best passage is kept
