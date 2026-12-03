@@ -84,6 +84,16 @@ python -m investigation --with-model
 
 The model proposes hypotheses and an action order; evidence ids and actions are validated by code, and the verdict stays deterministic. Without the tunnel, the graph runs in degraded mode. Settings: `OLLAMA_URL` (default `http://127.0.0.1:11435`), `OLLAMA_MODEL` (default `qwen3:8b`), `OLLAMA_TIMEOUT` (default 180 s).
 
+Optional knowledge base (ChromaDB with `nomic-embed-text` embeddings from the same Ollama server, see [ADR 0005](docs/adr/0005-chromadb-knowledge-base.md)). The passages in `knowledge/` (ATT&CK summaries and a runbook) are indexed locally, then added to the model context with their sources:
+
+```powershell
+python -m investigation.knowledge index
+python -m investigation.knowledge search "renamed powershell detected through OriginalFileName"
+python -m investigation --with-model --with-knowledge
+```
+
+Knowledge is documentation, never evidence: the model may cite it in `knowledge_ids`, and citing it as evidence is rejected. The index (`kb_index/`) is rebuilt from `knowledge/` and kept out of Git.
+
 The collection executor is offline for now: actions return `empty`, so the verdict stays `inconclusive`. An empty result is not proof of absence.
 
 ## Live lab (private network only)
@@ -123,7 +133,8 @@ Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed
 | `docs/LAB_FIELD_REPORT_2026-11-10.md` | Field report, troubleshooting and reproducibility |
 | `api/main.py` | FastAPI application: `GET /health` and `POST /triage` |
 | `api/schemas.py` | API request and response contracts |
-| `investigation/` | LangGraph investigation loop: state, allow-listed actions, approval, checkpoints, context builder, model node |
+| `investigation/` | LangGraph investigation loop: state, allow-listed actions, approval, checkpoints, context builder, model node, knowledge base |
+| `knowledge/` | Versioned knowledge passages (ATT&CK summaries, runbook) with their sources |
 | `sanitize_fixture.py` | Replace lab identifiers in XML fixtures before committing them |
 | `fixtures/` | Sanitized event samples for offline tests |
 
@@ -136,6 +147,7 @@ Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed
 - `POST /triage` (step 11): done.
 - LangGraph investigation loop with checkpoints, human approval and SQLite persistence (L1–L2): done, offline executor.
 - TOON context builder with Qwen3 token measurements (L3) and local Qwen3 model node with content validation and fallback (L4): done.
-- Next: ChromaDB knowledge base (L5), evaluation (L6); then Splunk endpoint, persistence, alert lifecycle and API security.
+- ChromaDB knowledge base with local embeddings, per-document diversity and source tracking (L5): done.
+- Next: evaluation (L6); then Splunk endpoint, persistence, alert lifecycle and API security.
 
 [Actions](https://github.com/rolandohin/ai_powered_soc_lab/actions)

@@ -29,8 +29,8 @@ Last reviewed: 2026-11-22. Source of truth: GitHub `main` and its latest GitHub 
 
 ## Next
 
-1. ChromaDB knowledge base (L5): ATT&CK techniques and runbooks retrieved into the model context, with sources.
-2. Evaluation (L6): deterministic engine vs engine + Qwen vs engine + Qwen + RAG; model accuracy on JSON vs TOON; hallucinated references.
+1. Evaluation (L6): a versioned set of cases (malicious, legitimate, ambiguous, missing telemetry, prompt injection); deterministic engine vs engine + Qwen vs engine + Qwen + RAG; JSON vs TOON; hallucinated references, rejections, knowledge citations, latency.
+2. Read-only Splunk executor replacing `OfflineExecutor`, then the investigation endpoint in the API.
 3. Step 12: Splunk-backed endpoint reusing `splunk_triage`, read-only and bounded.
 4. Remove the private Splunk IP used as `--host` default in the scripts; read it from configuration instead.
 
@@ -108,3 +108,19 @@ Design rationale: `docs/adr/0003-toon-context-format.md`.
 | Quality of hypotheses | Not measured yet (L6) |
 
 Design rationale: `docs/adr/0004-local-llm-qwen-ollama.md`.
+
+## Knowledge base (RAG) — L5 (2026-12-03)
+
+| Item | Status |
+|---|---|
+| `nomic-embed-text` (137M, 768 dimensions) on the model server, same SSH tunnel; one embedding in 0.28 s | Lab-validated |
+| ChromaDB, cosine distance, no built-in embedding model, embedding model recorded and mismatches refused, telemetry off | Done, tested |
+| 4 knowledge files (3 ATT&CK summaries, 1 runbook), 16 passages with sources | Done |
+| Retrieval on 3 hand-written questions: expected passage ranked first 3/3 | Lab-validated |
+| Knowledge in its own context block with K-ids; knowledge cited as evidence is rejected | Done, tested |
+| Retrieval query built from engine facts, never from raw log text | Done, tested |
+| At most one passage per document (one runbook filled all three slots before) | Done, lab-validated |
+| Model citing knowledge (`knowledge_ids`) | Not observed: 0 citations in 2 runs |
+| Effect on hypotheses and latency (single fixture, see ADR 0005) | Measured once; not conclusive |
+
+Design rationale: `docs/adr/0005-chromadb-knowledge-base.md`.
