@@ -1,4 +1,4 @@
-"""Investigation graph: triage -> analyze -> (collect -> analyze)* -> verdict.
+"""Investigation graph: triage -> hypothesize -> analyze -> (collect -> analyze)* -> verdict.
 
 LangGraph concepts used here:
 - State: a TypedDict every node reads; each node returns only the keys it changes.
@@ -7,12 +7,16 @@ LangGraph concepts used here:
 - Loop: collect -> analyze repeats until no useful action remains or the budget ends.
 - Checkpointer (L2.1): the state is saved after every step, per thread_id (one case).
 - Interrupt (L2.2): the graph pauses before sensitive actions until an analyst answers.
+- Model node (L4.3): a local model proposes hypotheses and an action order. Its output
+  is checked against the evidence ids and the action allow-list; the policy decides.
 """
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from investigation.actions import ACTION_CATALOG, ActionExecutor
+from investigation.context import build_context, to_toon
+from investigation.llm import ModelClient, ModelError
 from investigation.state import InvestigationState
 from triage import build_triage_result
 
@@ -35,6 +39,69 @@ def _has_signal(state: InvestigationState) -> bool:
     return any(ev["signals"] for ev in state["triage"]["evidence"])
 
 
+def validate_proposal(proposal, evidence_ids: set[str], open_gaps: list[str]) -> tuple[list[dict], list[str], list[str]]:
+    """Keep only what the policy allows. Returns (hypotheses, actions, rejected).
+
+    Pydantic already checked the SHAPE of the answer. This checks its CONTENT:
+    - an evidence id must exist in this case (no invented references);
+    - a hypothesis must keep at least one real evidence id;
+    - an action must be in the catalog AND close a gap that is still open.
+    """
+    rejected = []
+    hypotheses = []
+    for hypothesis in proposal.hypotheses:
+        unknown = [eid for eid in hypothesis.evidence_ids if eid not in evidence_ids]
+        rejected += [f"unknown evidence id: {eid}" for eid in unknown]
+        cited = [eid for eid in hypothesis.evidence_ids if eid in evidence_ids]
+        if not cited:
+            rejected.append(f"hypothesis without valid evidence: {hypothesis.label}")
+            continue
+        hypotheses.append({**hypothesis.model_dump(), "evidence_ids": cited})
+
+    actions = []
+    for action in dict.fromkeys(proposal.proposed_actions):   # dedupe, keep order
+        if action not in ACTION_CATALOG:
+            rejected.append(f"action not allow-listed: {action}")
+        elif ACTION_CATALOG[action].closes_gap not in open_gaps:
+            rejected.append(f"action closes no open gap: {action}")
+        else:
+            actions.append(action)
+    return hypotheses, actions, rejected
+
+
+def make_hypothesize_node(model: ModelClient | None):
+    """One model call per investigation: on a CPU server it costs about a minute."""
+
+    def hypothesize_node(state: InvestigationState) -> dict:
+        if model is None or not _has_signal(state):
+            status = "skipped"
+            reason = "no model configured" if model is None else "no detection signal"
+            return {"model_status": status, "hypotheses": [], "model_actions": [],
+                    "log": [f"hypothesize: skipped ({reason})"]}
+
+        allowed = [a for a, spec in ACTION_CATALOG.items() if spec.closes_gap in state["data_gaps"]]
+        try:
+            answer = model.propose(to_toon(build_context(state)), allowed)
+        except ModelError as error:
+            # Degraded mode: the investigation goes on with the deterministic plan.
+            return {"model_status": "unavailable", "hypotheses": [], "model_actions": [],
+                    "log": [f"hypothesize: model unavailable, deterministic plan ({error})"]}
+
+        evidence_ids = {ev["id"] for ev in state["triage"]["evidence"]}
+        hypotheses, actions, rejected = validate_proposal(answer.proposal, evidence_ids, state["data_gaps"])
+        labels = [h["label"] for h in hypotheses]
+        return {
+            "model_status": "ok",
+            "hypotheses": hypotheses,
+            "model_actions": actions,
+            "rejected_model_output": rejected,
+            "log": [f"hypothesize: {labels or 'none'} actions={actions or 'none'} "
+                    f"rejected={len(rejected)} ({answer.output_tokens} tok, {answer.seconds:.0f}s)"],
+        }
+
+    return hypothesize_node
+
+
 def analyze_node(state: InvestigationState) -> dict:
     """Decide which gaps are still open and which allowed actions could close them."""
     closed = {
@@ -47,10 +114,13 @@ def analyze_node(state: InvestigationState) -> dict:
     already_decided = set(state.get("attempted_actions", [])) | set(state.get("denied_actions", []))
     proposed = []
     if _has_signal(state):
-        proposed = [
+        useful = [
             action for action, spec in ACTION_CATALOG.items()
             if spec.closes_gap in gaps and action not in already_decided
         ]
+        # The model may choose WHICH useful actions go first; it can never add one.
+        preferred = [a for a in state.get("model_actions", []) if a in useful]
+        proposed = preferred or useful
     return {
         "data_gaps": gaps,
         "pending_actions": proposed,
@@ -130,22 +200,27 @@ def verdict_node(state: InvestigationState) -> dict:
             "unexecuted_actions": unexecuted,
             "denied_actions": state.get("denied_actions", []),
             "requires_human_review": verdict != "false_positive",
+            "model_status": state.get("model_status", "skipped"),
+            "model_hypotheses": state.get("hypotheses", []),   # proposals for the analyst, not findings
         },
         "log": [f"verdict: {verdict}" + (f" (budget exhausted, not run: {unexecuted})" if unexecuted else "")],
     }
 
 
-def build_graph(executor: ActionExecutor, checkpointer=None):
-    """Compile the graph. With a checkpointer, every step is saved under a thread_id."""
+def build_graph(executor: ActionExecutor, checkpointer=None, model: ModelClient | None = None):
+    """Compile the graph. With a checkpointer, every step is saved under a thread_id.
+    Without a model, the hypothesize step is skipped and the plan is fully deterministic."""
     graph = StateGraph(InvestigationState)
     graph.add_node("triage", triage_node)
+    graph.add_node("hypothesize", make_hypothesize_node(model))
     graph.add_node("analyze", analyze_node)
     graph.add_node("approval", approval_node)
     graph.add_node("collect", make_collect_node(executor))
     graph.add_node("verdict", verdict_node)
 
     graph.add_edge(START, "triage")
-    graph.add_edge("triage", "analyze")
+    graph.add_edge("triage", "hypothesize")
+    graph.add_edge("hypothesize", "analyze")
     graph.add_conditional_edges(
         "analyze", route_after_analyze, {"approval": "approval", "collect": "collect", "verdict": "verdict"}
     )

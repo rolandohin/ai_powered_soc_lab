@@ -64,7 +64,7 @@ def test_benign_alert_collects_nothing():
 def test_log_tells_the_story_in_order():
     final, _ = investigate()
     steps = [line.split(":")[0] for line in final["log"]]
-    assert steps == ["triage", "analyze", "collect", "collect", "analyze", "verdict"]
+    assert steps == ["triage", "hypothesize", "analyze", "collect", "collect", "analyze", "verdict"]
 
 
 # --- L2: checkpointer --------------------------------------------------------
@@ -95,7 +95,9 @@ def test_one_checkpoint_per_step_in_execution_order():
     graph, config = run_with_checkpointer()
     history = list(reversed(list(graph.get_state_history(config))))
     next_nodes = [snapshot.next for snapshot in history]
-    assert next_nodes == [("__start__",), ("triage",), ("analyze",), ("collect",), ("analyze",), ("verdict",), ()]
+    assert next_nodes == [
+        ("__start__",), ("triage",), ("hypothesize",), ("analyze",), ("collect",), ("analyze",), ("verdict",), (),
+    ]
 
 
 def test_checkpoint_keeps_the_state_of_that_moment():
@@ -190,7 +192,7 @@ def test_paused_investigation_survives_a_restart(tmp_path):
 
     assert executor.calls == ["acquire_process_memory"]
     assert final["verdict"]["verdict"] == "inconclusive"
-    assert [line.split(":")[0] for line in final["log"]][:3] == ["triage", "analyze", "approval"]
+    assert [line.split(":")[0] for line in final["log"]][:4] == ["triage", "hypothesize", "analyze", "approval"]
 
 
 def test_resume_without_checkpointer_is_impossible():

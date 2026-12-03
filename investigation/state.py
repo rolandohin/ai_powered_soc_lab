@@ -15,9 +15,13 @@ class InvestigationState(TypedDict, total=False):
     data_gaps: list[str]
     iterations: int
     verdict: dict
+    model_status: str        # ok | unavailable | skipped (L4.3)
+    hypotheses: list[dict]   # model proposals that passed validation
+    model_actions: list[str] # allow-listed actions the model wants first
 
     # ...fields with a reducer are appended to instead of overwritten.
     attempted_actions: Annotated[list[str], operator.add]
     denied_actions: Annotated[list[str], operator.add]     # refused by the analyst (L2.2)
     query_results: Annotated[list[dict], operator.add]
+    rejected_model_output: Annotated[list[str], operator.add]   # what validation refused (L4.3)
     log: Annotated[list[str], operator.add]

@@ -29,8 +29,8 @@ Last reviewed: 2026-11-22. Source of truth: GitHub `main` and its latest GitHub 
 
 ## Next
 
-1. Qwen via Ollama (L4): SSH tunnel to the model server, `hypothesize` node with validated JSON output, allow-listed actions and a deterministic fallback.
-2. ChromaDB knowledge base (L5) and evaluation (L6), including model accuracy on JSON vs TOON.
+1. ChromaDB knowledge base (L5): ATT&CK techniques and runbooks retrieved into the model context, with sources.
+2. Evaluation (L6): deterministic engine vs engine + Qwen vs engine + Qwen + RAG; model accuracy on JSON vs TOON; hallucinated references.
 3. Step 12: Splunk-backed endpoint reusing `splunk_triage`, read-only and bounded.
 4. Remove the private Splunk IP used as `--host` default in the scripts; read it from configuration instead.
 
@@ -93,3 +93,18 @@ Design rationale: `docs/adr/0002-langgraph-investigation-loop.md`.
 | Model accuracy on JSON vs TOON | Not measured yet (L6) |
 
 Design rationale: `docs/adr/0003-toon-context-format.md`.
+
+## Local model node — L4 (2026-12-03)
+
+| Item | Status |
+|---|---|
+| Qwen3 8B `Q4_K_M` on a CPU-only server, reached through an SSH tunnel; Ollama bound to 127.0.0.1; `ufw` allows only SSH from the lab subnet | Lab-validated |
+| Measured speed: ~4 tok/s; `think=true` took 118 s vs 12 s for the same answer | Measured |
+| Ollama client: settings from environment, JSON schema output, Pydantic validation, timeout | Done, tested without a model |
+| `hypothesize` node: content validation (evidence ids, allow-list, open gaps), model only reorders useful actions | Done, tested with fake models |
+| Prompt injection with a fully compromised fake model: no unauthorized action, verdict unchanged | Tested |
+| Degraded mode when the model is unavailable | Tested and lab-validated |
+| First real run on the fixture: 2 hypotheses, 0 rejections, 173 tokens in 58 s; one speculative hypothesis | Lab-validated |
+| Quality of hypotheses | Not measured yet (L6) |
+
+Design rationale: `docs/adr/0004-local-llm-qwen-ollama.md`.
