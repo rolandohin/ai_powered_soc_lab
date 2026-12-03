@@ -75,6 +75,15 @@ python -m investigation --db cases.sqlite --status lab-001
 python -m investigation --db cases.sqlite --resume lab-001 --approve acquire_process_memory
 ```
 
+Optional model node (Qwen3 via Ollama, see [ADR 0004](docs/adr/0004-local-llm-qwen-ollama.md)). Open an SSH tunnel to the model server, then:
+
+```powershell
+ssh -N -L 11435:127.0.0.1:11434 <user>@<model-server>
+python -m investigation --with-model
+```
+
+The model proposes hypotheses and an action order; evidence ids and actions are validated by code, and the verdict stays deterministic. Without the tunnel, the graph runs in degraded mode. Settings: `OLLAMA_URL` (default `http://127.0.0.1:11435`), `OLLAMA_MODEL` (default `qwen3:8b`), `OLLAMA_TIMEOUT` (default 180 s).
+
 The collection executor is offline for now: actions return `empty`, so the verdict stays `inconclusive`. An empty result is not proof of absence.
 
 ## Live lab (private network only)
@@ -112,18 +121,21 @@ Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed
 | `test_*.py` | Reproducible offline regression tests, including the evasion corpus in `test_detection_rules.py` |
 | `docs/PROJECT_STATUS.md` | Verified status and current limitations |
 | `docs/LAB_FIELD_REPORT_2026-11-10.md` | Field report, troubleshooting and reproducibility |
-| `api/main.py` | FastAPI application and `GET /health` |
-| `investigation/` | LangGraph investigation loop: state, allow-listed actions, approval, checkpoints |
+| `api/main.py` | FastAPI application: `GET /health` and `POST /triage` |
+| `api/schemas.py` | API request and response contracts |
+| `investigation/` | LangGraph investigation loop: state, allow-listed actions, approval, checkpoints, context builder, model node |
 | `sanitize_fixture.py` | Replace lab identifiers in XML fixtures before committing them |
 | `fixtures/` | Sanitized event samples for offline tests |
 
 ## Roadmap
 
-- LangGraph investigation loop with checkpoints, human approval and SQLite persistence (L1–L2): done, offline executor.
 - Original Python SOC models, detection and initial CI: completed.
 - Lab telemetry/Splunk normalization, REST export, Python triage/correlation: validated in the private lab, with explicit caveats on missing evidence.
 - Detection hardening (EncodedCommand evasion, renamed PowerShell): validated in the lab and in CI.
 - FastAPI foundation with `GET /health` (step 10): done.
-- Next: `POST /triage` (step 11), Splunk endpoint, persistence, alert lifecycle and API security; later AI-assisted investigation and React frontend.
+- `POST /triage` (step 11): done.
+- LangGraph investigation loop with checkpoints, human approval and SQLite persistence (L1–L2): done, offline executor.
+- TOON context builder with Qwen3 token measurements (L3) and local Qwen3 model node with content validation and fallback (L4): done.
+- Next: ChromaDB knowledge base (L5), evaluation (L6); then Splunk endpoint, persistence, alert lifecycle and API security.
 
 [Actions](https://github.com/rolandohin/ai_powered_soc_lab/actions)
