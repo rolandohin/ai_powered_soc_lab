@@ -173,20 +173,31 @@ class KnowledgeBase:
         )
         return len(chunks)
 
-    def search(self, query: str, k: int = 3) -> list[KnowledgeHit]:
+    def search(self, query: str, k: int = 3, max_per_document: int | None = None) -> list[KnowledgeHit]:
+        """Closest passages first. max_per_document caps passages from one document,
+        so a single long runbook cannot fill every slot (diversity, L5.3)."""
+        if self.count() == 0:
+            return []                       # not indexed yet: no knowledge rather than an error
         k = max(1, min(k, self.count()))
+        pool = self.count() if max_per_document else k   # the index is small: rank everything, then filter
         result = self.collection.query(
             query_embeddings=[self.embedder.embed_query(query)],
-            n_results=k,
+            n_results=pool,
             include=["documents", "metadatas", "distances"],
         )
-        return [
-            KnowledgeHit(chunk_id=cid, title=meta["title"], kind=meta["kind"], source=meta["source"],
-                         text=doc, distance=round(dist, 3))
-            for cid, doc, meta, dist in zip(
-                result["ids"][0], result["documents"][0], result["metadatas"][0], result["distances"][0]
-            )
-        ]
+        hits, per_document = [], {}
+        for cid, doc, meta, dist in zip(
+            result["ids"][0], result["documents"][0], result["metadatas"][0], result["distances"][0]
+        ):
+            doc_id = cid.split("#")[0]
+            if max_per_document and per_document.get(doc_id, 0) >= max_per_document:
+                continue
+            per_document[doc_id] = per_document.get(doc_id, 0) + 1
+            hits.append(KnowledgeHit(chunk_id=cid, title=meta["title"], kind=meta["kind"], source=meta["source"],
+                                     text=doc, distance=round(dist, 3)))
+            if len(hits) == k:
+                break
+        return hits
 
 
 def open_knowledge_base(path: Path = INDEX_DIR, embedder: Embedder | None = None) -> KnowledgeBase:
@@ -203,6 +214,7 @@ def main() -> None:
     search = commands.add_parser("search", help="find the passages closest to a question")
     search.add_argument("query")
     search.add_argument("-k", type=int, default=3)
+    search.add_argument("--per-doc", type=int, default=None, help="at most N passages per document")
     args = parser.parse_args()
 
     try:
@@ -212,7 +224,7 @@ def main() -> None:
             print(f"Indexed {kb.index(chunks)} chunks from {len({c.doc_id for c in chunks})} documents "
                   f"with {kb.embedder.model}; collection now holds {kb.count()}.")
             return
-        for hit in kb.search(args.query, args.k):
+        for hit in kb.search(args.query, args.k, max_per_document=args.per_doc):
             print(f"{hit.distance:.3f}  {hit.chunk_id:<12} {hit.title}")
             print(f"       source: {hit.source}")
     except ModelError as error:

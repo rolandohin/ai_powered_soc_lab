@@ -18,6 +18,7 @@ class InvestigationState(TypedDict, total=False):
     model_status: str        # ok | unavailable | skipped (L4.3)
     hypotheses: list[dict]   # model proposals that passed validation
     model_actions: list[str] # allow-listed actions the model wants first
+    knowledge: list[dict]    # passages retrieved for the model, with K-ids and sources (L5)
 
     # ...fields with a reducer are appended to instead of overwritten.
     attempted_actions: Annotated[list[str], operator.add]
