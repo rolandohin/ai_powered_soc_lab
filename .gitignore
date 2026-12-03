@@ -20,6 +20,7 @@ htmlcov/
 # Raw telemetry, machine-specific exports, and diagnostics
 *.sqlite
 models/
+kb_index/
 *.evtx
 *.log
 *.jsonl
