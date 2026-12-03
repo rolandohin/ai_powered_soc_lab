@@ -1,21 +1,35 @@
-﻿# AI-Powered SOC Lab
+# AI-Powered SOC Lab
 
-A hands-on SOC engineering lab to build reproducible detection, normalization and triage workflows using both synthetic and real Windows telemetry.
+A hands-on SOC engineering lab to build reproducible detection, triage and AI-assisted investigation workflows on synthetic and real Windows telemetry. A local language model proposes hypotheses; validation code, explicit policies and a human analyst decide.
 
-## Current working scope (November 2026)
+## Current working scope (December 2026)
 
 - Python detection and UTF-16LE/Base64 decoding of PowerShell `-EncodedCommand` and every unambiguous abbreviation (`-e`, `-ec`, `-enc`, ...), with `-`, `/` or Unicode dash prefixes; renamed `powershell.exe` is identified through Sysmon `OriginalFileName`. Decoded payloads are **not executed**.
-- FastAPI service with a `GET /health` liveness probe (step 10).
+- FastAPI service: `GET /health` liveness probe and `POST /triage` on a validated `AlertEnvelope`.
 - Versioned SOC `AlertEnvelope`/`Evidence` models with timestamp normalization and explicit `missing_evidence`.
 - Read-only Splunk REST connector with bounded Sysmon searches, real-event alert construction and local triage.
 - Correlation against Sysmon parent `ProcessGuid` and PowerShell Event 4104 script-block fragments. Missing parent/script evidence is reported instead of inferred.
+- LangGraph investigation loop: bounded collection through allow-listed actions, SQLite checkpoints, human approval before sensitive actions, deterministic verdict.
+- Local model node (Qwen3 8B via Ollama, CPU only) with schema-validated output, content validation and a deterministic fallback.
+- Context builder comparing JSON and TOON, measured with the Qwen3 tokenizer.
+- ChromaDB knowledge base (ATT&CK summaries, runbook) with local embeddings; knowledge is kept separate from evidence.
 - Offline Python tests; GitHub Actions executes them on pushes and pull requests to `main` and supports manual runs.
 
-**Not built yet:** triage and Splunk endpoints in the API, authentication, WebSocket updates, persistent alerts, agentic AI/RAG investigation, dashboard, and automatic response/remediation.
+**Not built yet:** evaluation on a versioned case set, real evidence collection from Splunk inside the investigation loop (the executor is offline), investigation and Splunk endpoints in the API, authentication, persistent alerts, dashboard. Automatic response or remediation is out of scope.
 
 ## Architecture
 
-WIN-LAB (Windows 11, Sysmon, PowerShell 4104) → Splunk Universal Forwarder → Splunk on Ubuntu/Proxmox → bounded REST API searches → Python SOC normalization, correlation and triage.
+WIN-LAB (Windows 11, Sysmon, PowerShell 4104) → Splunk Universal Forwarder → Splunk on Ubuntu/Proxmox → bounded REST API searches → Python SOC normalization, correlation and triage → LangGraph investigation loop.
+
+The investigation loop can call a separate CPU-only model server (Ollama: `qwen3:8b` for hypotheses, `nomic-embed-text` for embeddings) through an SSH tunnel; Ollama listens on localhost only. Design decisions are recorded in [`docs/adr/`](docs/adr/).
+
+## Security design
+
+- The model proposes, the code decides: evidence ids must exist, actions must be allow-listed and close an open data gap, and the verdict is a deterministic policy.
+- Log fields are attacker-controlled: they are fenced as data in the prompt, and a test runs the graph with a fully compromised fake model.
+- Sensitive actions (endpoint memory acquisition) pause for analyst approval; the default is deny.
+- Decoded payloads are never executed; SIEM access is read-only and bounded.
+- No lab addresses, credentials or raw telemetry in the repository; fixtures are sanitized and checked in CI.
 
 ## Windows Sysmon collection troubleshooting
 
@@ -111,11 +125,10 @@ python .\soc_correlation.py --host YOUR_SPLUNK_HOST --insecure-lab
 ## Test and CI
 
 ```powershell
-python -m pytest -v --cov=triage --cov=detection_rules --cov=soc_models --cov=soc_normalization --cov=splunk_connector --cov=splunk_triage --cov=soc_correlation --cov-report=term-missing
-```
 python -m pytest -v --cov=triage --cov=detection_rules --cov=soc_models --cov=soc_normalization --cov=splunk_connector --cov=splunk_triage --cov=soc_correlation --cov=sanitize_fixture --cov=api --cov=investigation --cov-report=term-missing
+```
 
-Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed, 73% total coverage. Lowest coverage is in network-facing code (`splunk_connector`, `splunk_triage`), whose live Splunk paths are validated in the lab rather than in CI. Check [Actions](https://github.com/rolandohin/ai_powered_soc_lab/actions) for the current run.
+207 offline tests on `main` (December 2026). They need no Splunk server and no model: model and embedding calls are replaced by fakes. Lowest coverage is in network-facing code (`splunk_connector`, `splunk_triage`), whose live paths are validated in the lab rather than in CI. Check [Actions](https://github.com/rolandohin/ai_powered_soc_lab/actions) for the current run and coverage.
 
 ## Project map
 
@@ -131,6 +144,7 @@ Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed
 | `test_*.py` | Reproducible offline regression tests, including the evasion corpus in `test_detection_rules.py` |
 | `docs/PROJECT_STATUS.md` | Verified status and current limitations |
 | `docs/LAB_FIELD_REPORT_2026-11-10.md` | Field report, troubleshooting and reproducibility |
+| `docs/adr/` | Architecture Decision Records: LangGraph, TOON, local LLM, knowledge base |
 | `api/main.py` | FastAPI application: `GET /health` and `POST /triage` |
 | `api/schemas.py` | API request and response contracts |
 | `investigation/` | LangGraph investigation loop: state, allow-listed actions, approval, checkpoints, context builder, model node, knowledge base |
@@ -149,5 +163,3 @@ Latest verified GitHub Actions run (PR #2, detection hardening): 96 tests passed
 - TOON context builder with Qwen3 token measurements (L3) and local Qwen3 model node with content validation and fallback (L4): done.
 - ChromaDB knowledge base with local embeddings, per-document diversity and source tracking (L5): done.
 - Next: evaluation (L6); then Splunk endpoint, persistence, alert lifecycle and API security.
-
-[Actions](https://github.com/rolandohin/ai_powered_soc_lab/actions)
