@@ -154,6 +154,8 @@ python -m pytest -v --cov=triage --cov=detection_rules --cov=soc_models --cov=so
 
 ## Roadmap
 
+See the [2027 Technical and Research Roadmap](docs/ROADMAP_2027.md) for the P0–P9 progression, the cross-cutting S0–S9 AI Security & AI-Driven Threat Detection track, the fifteen planned use cases, and experimental acceptance criteria. The immediate priority remains P0/S0: evaluation of the existing investigation engine and its security controls. The roadmap describes planned work, not completed features.
+
 - Original Python SOC models, detection and initial CI: completed.
 - Lab telemetry/Splunk normalization, REST export, Python triage/correlation: validated in the private lab, with explicit caveats on missing evidence.
 - Detection hardening (EncodedCommand evasion, renamed PowerShell): validated in the lab and in CI.
